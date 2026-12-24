@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hand-controlled skull viewer</title>
+<meta name="claude:search" content="An interactive anatomy viewer. A glowing X-ray style skull follows the viewer's head through the webcam, and hand gestures pull it off, turn it and slice it open to show the brain, bone and tissue. Four slice looks: X-ray, coloured regions, MRI and tissue. Also works with a mouse or touch and no camera.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#f4f5f8;--dim:#b9bdc8}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:#17181b;color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+#stage{position:fixed;inset:0;background:radial-gradient(90% 80% at 50% 42%,#3a3b40 0,#222327 55%,#141518 100%)}
+video,canvas{position:absolute;inset:0;width:100%;height:100%}
+video{object-fit:cover;transform:scaleX(-1);filter:brightness(.68) saturate(.85);opacity:0}
+.live video{opacity:1}
+#hud{touch-action:none}
+#gl{pointer-events:none}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+body:not(.on) #stage{background:radial-gradient(60% 75% at 71% 44%,#41434d 0,#25262c 52%,#131417 100%)}
+#gl{transition:opacity .9s ease-out}
+body:not(.ready) #gl{opacity:0}
+.ready:not(.on) #hud{cursor:grab}.ready:not(.on) #hud:active{cursor:grabbing}
+#start{position:absolute;inset:0;pointer-events:none}
+#start button{pointer-events:auto}
+#intro{position:absolute;left:clamp(24px,5.7vw,120px);top:50%;transform:translateY(-50%);width:clamp(330px,32vw,520px)}
+#start h1{font-size:clamp(40px,4.7vw,84px);line-height:1;font-weight:600;margin:0 0 20px;letter-spacing:-.035em;text-wrap:balance}
+#start p{margin:0;color:#d6d9e0}
+#lead{font-size:clamp(16px,1.15vw,19px);max-width:34ch}
+#moves{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:18px 0 0;line-height:1.45}
+#moves dt{font-weight:600}
+#moves dd{margin:0;color:#d6d9e0}
+#actions{display:flex;flex-wrap:wrap;gap:10px;margin:30px 0 0}
+#actions button{min-height:52px;padding:0 22px;border-radius:6px;border:1px solid #ffffff66;background:#1b1c2099;transition:background-color .15s,border-color .15s}
+#actions button:hover:enabled{border-color:#fff;background:#ffffff1f}
+#actions #camera{background:#f4f5f8;color:#141518;border-color:#f4f5f8;font-weight:600}
+#actions #camera:hover:enabled{background:#cdd2ff;border-color:#cdd2ff}
+#start button:disabled{opacity:.5;cursor:default}
+#start small{display:block;margin-top:14px;font-size:14px;color:var(--dim)}
+#start #status{min-height:3em;margin-top:10px;font-size:15px;color:#fff}
+#loadbar{height:2px;background:#ffffff22;margin-top:16px;overflow:hidden}#load{height:100%;background:#fff;transform:scaleX(0);transform-origin:left}
+.ready #loadbar{visibility:hidden}
+#looks{position:absolute;left:71%;bottom:clamp(18px,4.5vh,44px);transform:translateX(-50%);text-align:center}
+#looks div{display:flex;gap:4px;padding:4px;border-radius:8px;background:#1b1c20b3}
+#looks button{display:flex;align-items:center;gap:9px;min-height:44px;padding:0 14px;border:0;border-radius:5px;background:none;font-size:15px;white-space:nowrap;transition:background-color .15s}
+#looks button:hover:enabled:not([aria-pressed=true]){background:#ffffff1a}
+#looks button[aria-pressed=true]{background:#f4f5f8;color:#141518}
+#looks i{width:20px;height:14px;border:1px solid #8b8e99;background:linear-gradient(90deg,var(--a) 33%,var(--b) 33% 66%,var(--c) 66%)}
+#start #looks p{margin-top:8px;font-size:14px;color:var(--dim)}
+[data-look="0"]{--a:#aab4ff;--b:#2a2d3a;--c:#ffdc94}[data-look="1"]{--a:#ff9d1e;--b:#e85fd0;--c:#ef2b2d}[data-look="2"]{--a:#111;--b:#fff;--c:#777}[data-look="3"]{--a:#8d2f22;--b:#f0a079;--c:#d9a45c}
+@media(max-height:660px){#moves{display:none}#start h1{font-size:clamp(34px,4.2vw,56px)}#actions{margin-top:20px}}
+/* narrow or tall: skull above, words below. Same test as wideLanding() in app.js */
+@media(max-width:760px),(max-aspect-ratio:115/100){
+  body:not(.on) #stage{background:radial-gradient(110% 50% at 50% 26%,#41434d 0,#25262c 55%,#131417 100%)}
+  #start{display:flex;flex-direction:column;justify-content:flex-end;gap:18px;padding:0 20px 18px}
+  #intro,#looks{position:static;transform:none;width:auto}
+  #looks{order:-1;align-self:center}#start #looks p,#moves{display:none}
+  #start h1{font-size:clamp(34px,9.5vw,64px);margin-bottom:12px}
+  #actions{margin-top:18px}#start small{margin-top:12px}#start #status{min-height:0;margin-top:6px}#loadbar{margin-top:12px}
+}
+@media(max-width:480px){#looks button{padding:0 9px;gap:6px;font-size:14px}#looks i{width:14px}#actions button{flex:1 1 auto;padding:0 14px;min-height:48px;font-size:15px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.on #start{display:none}
+#panel{position:absolute;right:max(14px,2.4vw);top:50%;transform:translateY(-50%);width:64px;display:none;flex-direction:column;gap:8px}
+.on #panel{display:flex}
+#panel>*{background:#e8eaf026;border:0;border-radius:6px;width:64px;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#panel button{height:60px;display:grid;place-items:center;align-content:center;gap:3px;padding:0;font-size:12px;line-height:1.1}
+#panel button:hover{background:#e8eaf040}#panel button.hit{background:#fff;color:#111}
+#close i{width:20px;height:20px;border:1.5px solid;display:grid;place-items:center}
+#close i::before{content:"";width:12px;height:12px;background:linear-gradient(45deg,transparent 45%,currentColor 45% 55%,transparent 55%),linear-gradient(-45deg,transparent 45%,currentColor 45% 55%,transparent 55%)}
+#mode i{width:26px;height:18px;border:1.5px solid #fff;background:linear-gradient(90deg,var(--a) 33%,var(--b) 33% 66%,var(--c) 66%)}
+body{--a:#aab4ff;--b:#2a2d3a;--c:#ffdc94}body[data-mode="1"]{--a:#ff9d1e;--b:#e85fd0;--c:#ef2b2d}body[data-mode="2"]{--a:#111;--b:#fff;--c:#777}body[data-mode="3"]{--a:#8d2f22;--b:#f0a079;--c:#d9a45c}
+#axis i{width:22px;height:22px;border:1.5px solid #ffffff90;position:relative}
+#axis i::after{content:"";position:absolute;background:#fff;left:-4px;right:-4px;top:9px;height:2px}
+#slider{height:min(38vh,320px);padding:18px 0;touch-action:none;cursor:ns-resize;transition:opacity .3s}
+.noslider #slider{opacity:.35}
+#track{position:relative;height:100%;margin:0 auto;width:26px;background:repeating-linear-gradient(0deg,#ffffff8c 0 1px,transparent 1px 5%) center/26px 100%}
+#track::before{content:"";position:absolute;left:6px;right:6px;inset-block:0;background:#4b4d53}
+#fill{position:absolute;left:11.5px;width:3px;bottom:0;background:#fff}
+#knob{position:absolute;left:5px;width:16px;height:16px;margin-bottom:-8px;border-radius:50%;background:#fff;box-shadow:0 0 14px #fff}
+#hint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);margin:0;max-width:min(820px,calc(100% - 32px));width:max-content;text-align:center;font-size:15px;text-shadow:0 1px 6px #000,0 0 2px #000;pointer-events:none;display:none}
+.on #hint{display:block}
+#stop{position:absolute;left:16px;top:16px;min-height:44px;padding:0 14px;border-radius:6px;border:0;background:#1b1c20b3;display:none;font-size:14px}
+.on #stop{display:block}
+#live{position:absolute;left:0;top:0}
+#credits{position:absolute;right:16px;top:16px;font-size:13px;color:var(--dim);max-width:min(440px,calc(100% - 32px))}
+#credits summary{cursor:pointer;text-align:right;min-height:44px;line-height:44px;list-style:none;text-decoration:underline;text-underline-offset:3px}
+#credits p{margin:0;padding:14px;background:#1b1c20f2;border-radius:6px;color:#dcdfe6}
+.on #credits{display:none}
+@media(max-height:560px){#panel button{height:46px}#slider{height:32vh}}
+@media(max-width:600px){#hint{bottom:14px;font-size:14px;max-width:calc(100% - 110px)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="gl"></canvas>
+  <canvas id="hud" aria-label="3D skull. Drag to turn it, scroll to zoom."></canvas>
+  <section id="start">
+    <div id="intro">
+      <h1>Hold a skull in your hands</h1>
+      <p id="lead">Your webcam fits a glowing skull over your head. From there, your hands do the work.</p>
+      <dl id="moves">
+        <dt>Pinch</dt><dd>by your temple and pull to take it off</dd>
+        <dt>Turn</dt><dd>your hand and the skull turns with it</dd>
+        <dt>Open</dt><dd>your other hand to slice through it</dd>
+      </dl>
+      <div id="actions"><button id="camera" disabled>Start camera</button><button id="explore" disabled>Explore without camera</button></div>
+      <small>Video is processed on your device and never uploaded.</small>
+      <div id="loadbar"><div id="load"></div></div>
+      <p id="status" role="status">Loading the anatomy data.</p>
+    </div>
+    <div id="looks">
+      <div role="group" aria-label="Preview a slice look"><button data-look="0" aria-pressed="true" disabled><i></i>X-ray</button><button data-look="1" aria-pressed="false" disabled><i></i>Regions</button><button data-look="2" aria-pressed="false" disabled><i></i>MRI</button><button data-look="3" aria-pressed="false" disabled><i></i>Tissue</button></div>
+      <p>Pick a look to cut it open. Drag to turn.</p>
+    </div>
+  </section>
+  <button id="stop">Exit</button>
+  <aside id="panel">
+    <button id="close" aria-label="Reset the cut and put the skull back" title="Reset"><i></i></button>
+    <div id="slider" role="slider" tabindex="0" aria-label="Cut depth" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="track"><div id="fill"></div><div id="knob"></div></div></div>
+    <button id="mode"><i></i><span id="modeName">X-ray</span></button>
+    <button id="axis"><i></i><span id="axisName">Coronal</span></button>
+  </aside>
+  <p id="hint"></p>
+  <details id="credits"><summary>Credits</summary><p>Skull, brain and label shapes: BodyParts3D, © The Database Center for Life Science, licensed under CC Attribution-Share Alike 2.1 Japan, simplified and resampled here. Tissue photographs: the Visible Human Project, U.S. National Library of Medicine. MRI: ICBM 152 2009 template, McConnell Brain Imaging Centre, McGill University. Tissue and MRI come from other people and were warped to fit this skull, so the slices are illustrative and not for medical use. Tracking: Google MediaPipe. 3D: three.js.</p></details>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
